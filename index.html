@@ -74,7 +74,7 @@
 
   <section>
     <div class="row">
-      <button type="button" class="primary" id="start">シャッフルして4枚引く</button>
+      <button type="button" class="primary" id="start">シャッフルして5枚引く</button>
       <span id="remain"></span>
       <label class="muted" title="デッキの左上（リストの1行目）のカード1枚を、最初の手札に必ず入れます"><input type="checkbox" id="contract"> 契約</label>
     </div>
@@ -94,7 +94,7 @@ const KEY_LIST = 'bsps.deckList';
 const KEY_GAME = 'bsps.deckGame';
 const KEY_IMAGES = 'bsps.deckImages';
 const KEY_CONTRACT = 'bsps.deckContract';
-const HAND = 4;
+const HAND = 5; // 最初の手札4枚 + 1ターン目のドロー1枚
 const $ = (id) => document.getElementById(id);
 
 function load(key, fallback) {
