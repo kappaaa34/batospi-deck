@@ -420,6 +420,11 @@ document.addEventListener('paste', (e) => {
 $('list').value = load(KEY_LIST, '');
 if (game) $('deck-box').open = false;
 render();
+
+// 初めて開いたとき（リストが一度も保存されていないとき）は、同梱のデッキ画像を読み込む
+if (load(KEY_LIST, null) === null) {
+  fetch('default_deck.webp').then((r) => (r.ok ? r.blob() : null)).then(importImage).catch(() => {});
+}
 </script>
 </body>
 </html>
