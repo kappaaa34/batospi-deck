@@ -215,6 +215,7 @@ $('list').addEventListener('input', () => { save(KEY_LIST, $('list').value); ren
 // ---- デッキ画像の読み取り ----
 // 画像を幅1721にそろえると、カードは横343間隔で並び、右上に枚数の黒丸、下に番号が付く
 const W = 1721, COL = 343, COLS = 5, BADGE_X = 321, BADGE_R = 25;
+const SAME_DIGIT = 0.2; // 同じ数字とみなす違いの上限
 const TESSERACT = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 
 function loadScript(src) {
@@ -289,6 +290,34 @@ function findCards(canvas) {
   return cards;
 }
 
+// 枚数の数字を、見た目が同じものどうしに分ける（1ピクセルのずれは許す）
+function digitDistance(a, b) {
+  let best = Infinity;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    let diff = 0, ink = 0;
+    for (let y = 1; y < 33; y++) for (let x = 1; x < 27; x++) {
+      const p = a[y * 28 + x], q = b[(y + dy) * 28 + x + dx];
+      diff += Math.abs(p - q);
+      ink += p + q;
+    }
+    best = Math.min(best, diff / ink);
+  }
+  return best;
+}
+function groupByDigit(canvas, spots) {
+  const g = canvas.getContext('2d');
+  const digits = spots.map(({ x, y }) => {
+    const d = g.getImageData(x - 14, y - 17, 28, 34).data;
+    return Array.from({ length: 28 * 34 }, (_, i) => Math.max(0, d[i * 4] - 40)); // 黒丸の地は0にする
+  });
+  const groups = [];
+  digits.forEach((d, i) => {
+    const same = groups.find((m) => digitDistance(digits[m[0]], d) < SAME_DIGIT);
+    if (same) same.push(i); else groups.push([i]);
+  });
+  return groups;
+}
+
 const tidy = (s) => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
 // O と 0 のような見間違いを無視して、番号を対応表と照合する
 const loose = (s) => s.toUpperCase().replace(/[OQD]/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/Z/g, '2').replace(/-/g, '');
@@ -341,15 +370,29 @@ async function readDeckImage(file, progress) {
     return (await worker.recognize(c)).data.text.trim();
   };
   const DIGITS = '0123456789';
-  const readCount = async ({ x, y }) => {
-    for (const [scale, psm] of [[3, 10], [2, 10], [4, 7], [5, 10], [3, 8]]) {
-      const n = Number(await ocr(crop(canvas, x - 14, y - 17, 28, 34, { scale, pad: 30, invert: true }), psm, DIGITS));
-      if (n >= 1 && n <= 60) return n;
+  const readCount = async ({ x, y }, [scale, psm]) => {
+    const n = Number(await ocr(crop(canvas, x - 14, y - 17, 28, 34, { scale, pad: 30, invert: true }), psm, DIGITS));
+    return n >= 1 && n <= 60 ? n : null;
+  };
+  // 1つずつ読むと 3 を 8 と間違えることがあるので、形が同じ数字をまとめて多数決で決める
+  const readCounts = async () => {
+    const counts = [];
+    for (const group of groupByDigit(canvas, spots)) {
+      const votes = new Map();
+      const vote = async (i, way) => {
+        const n = await readCount(spots[i], way);
+        if (n) votes.set(n, (votes.get(n) || 0) + 1);
+      };
+      for (const i of group) for (const way of [[3, 10], [2, 10], [4, 7]]) await vote(i, way);
+      if (!votes.size) for (const i of group) for (const way of [[5, 10], [3, 8], [4, 8]]) await vote(i, way);
+      const best = [...votes].sort((p, q) => q[1] - p[1])[0]?.[0] ?? null;
+      for (const i of group) counts[i] = best;
     }
-    return null;
+    return counts;
   };
 
   const total = Number(await ocr(crop(canvas, 187, 4, 113, 31, { scale: 3, pad: 30, invert: true }), 7, DIGITS)) || null;
+  const counts = await readCounts();
   const cards = [];
   for (const [i, spot] of spots.entries()) {
     progress(`読み取り中… ${i + 1}/${spots.length}`);
@@ -365,7 +408,7 @@ async function readDeckImage(file, progress) {
     cards.push({
       name: id ? tidy(CARD_NAMES[id]) : `カード${i + 1}（${texts[0].split(/\s+/)[0] || '番号不明'}）`.normalize('NFKC'),
       known: !!id,
-      count: await readCount(spot),
+      count: counts[i],
       image: crop(canvas, x - 309, y - 16, 326, 455).toDataURL('image/jpeg', 0.82),
     });
   }
